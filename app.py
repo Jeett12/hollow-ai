@@ -650,70 +650,85 @@ footer,
 .bubble img { display: block; width: 100%; max-width: 520px; border-radius: 18px; border: 1px solid var(--line); margin: 12px 0 6px; }
 .meta { color: var(--muted); font-size: 12px; }
 
-/* Mobile bottom nav */
-.st-key-mobile_nav { display: none; }
+/* Responsive mobile layout — left slide-out sidebar just like PC/laptop */
 @media (min-width: 769px) {
   .desktop-hide-brand { visibility: hidden; }
 }
 @media (max-width: 768px) {
-  [data-testid="stSidebar"],
-  [data-testid="stSidebarCollapseButton"],
-  [data-testid="stExpandSidebarButton"],
   .online { display: none !important; }
+  [data-testid="stSidebar"] {
+    max-width: 84vw !important;
+    z-index: 1290 !important;
+  }
+  [data-testid="stExpandSidebarButton"] {
+    top: 12px !important;
+    left: 12px !important;
+    width: 38px !important;
+    height: 38px !important;
+  }
   .block-container,
   [data-testid="stBottomBlockContainer"] {
     padding-left: 14px !important;
     padding-right: 14px !important;
   }
-  .block-container { padding-top: 14px !important; padding-bottom: 185px !important; }
+  .block-container {
+    padding-top: 12px !important;
+    padding-bottom: 110px !important;
+  }
+  .st-key-top_bar {
+    padding-left: 48px !important;
+    margin-bottom: 8px !important;
+    min-height: 40px !important;
+  }
   .st-key-top_bar [data-testid="stHorizontalBlock"] {
     display: flex !important;
     flex-direction: row !important;
     flex-wrap: nowrap !important;
     align-items: center !important;
     justify-content: space-between !important;
+    gap: 8px !important;
   }
   .st-key-top_bar [data-testid="stColumn"] { flex: 1 1 auto !important; min-width: 0 !important; width: auto !important; }
   .st-key-top_bar [data-testid="stColumn"]:nth-child(2) { flex: 0 0 auto !important; }
-  .hero { grid-template-columns: 1fr; padding: 8px 0 18px; gap: 20px; text-align: center; }
-  .eclipse { order: -1; width: 185px; }
-  .hero h1 { font-size: 28px; }
-  [class*="st-key-starter"] button { min-height: 54px !important; width: 100% !important; }
-  [class*="st-key-starter"] button p { font-size: 14.5px !important; }
-  .user .bubble { max-width: 88% !important; font-size: 14.5px !important; }
-  .bubble { font-size: 14.5px !important; line-height: 1.65 !important; }
-  [data-testid="stBottom"] { bottom: 64px !important; }
-  .st-key-mobile_nav {
-    display: block !important;
-    position: fixed;
-    z-index: 999;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100%;
-    padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
-    background: #060607;
-    border-top: 1px solid var(--line);
+  .st-key-top_bar .stButton button { min-height: 34px !important; padding: 4px 12px !important; font-size: 12px !important; }
+  .brand { font-size: 13.5px !important; letter-spacing: .16em !important; gap: 8px !important; }
+  .logo { width: 22px !important; height: 20px !important; }
+
+  /* Compact hero so orb, title, input & starters fit nicely on phone */
+  .hero { grid-template-columns: 1fr; padding: 2px 0 12px; gap: 12px; text-align: center; }
+  .eclipse { order: -1; width: 138px; }
+  .hero h1 { font-size: 25px; line-height: 1.16; }
+  .hero-sub { font-size: 10.5px; letter-spacing: .12em; margin-top: 8px; }
+
+  .st-key-hero_input { margin: 8px 0 14px !important; }
+  .st-key-hero_input [data-testid="stChatInput"] textarea { min-height: 44px !important; max-height: 120px !important; }
+  [data-testid="stChatInput"] > div { padding: 4px 6px !important; border-radius: 26px !important; }
+  [data-testid="stChatInput"] textarea { font-size: 15px !important; }
+
+  [class*="st-key-starter"] button {
+    min-height: 48px !important;
+    padding: 10px 18px !important;
+    margin-bottom: 6px !important;
+    width: 100% !important;
   }
-  .st-key-mobile_nav [data-testid="stHorizontalBlock"] {
-    display: flex !important;
-    flex-direction: row !important;
-    flex-wrap: nowrap !important;
-    gap: 4px !important;
-    align-items: center !important;
+  [class*="st-key-starter"] button p { font-size: 13.5px !important; }
+
+  [class*="st-key-welcome_recent_"] button { min-height: 42px !important; padding: 6px 14px !important; }
+  [class*="st-key-welcome_recent_"] button p { font-size: 12px !important; }
+
+  /* Active chat bubbles & full-width bottom input */
+  .row { gap: 9px !important; margin: 14px 0 !important; }
+  .ai-avatar { width: 24px !important; height: 24px !important; }
+  .ai-avatar svg { width: 12px !important; height: 11px !important; }
+  .user .bubble { max-width: 88% !important; font-size: 14.5px !important; padding: 9px 14px !important; }
+  .bubble { font-size: 14.5px !important; line-height: 1.62 !important; }
+  [data-testid="stBottom"] {
+    bottom: 0 !important;
+    padding-bottom: max(8px, env(safe-area-inset-bottom)) !important;
   }
-  .st-key-mobile_nav [data-testid="stColumn"] { flex: 1 1 0% !important; min-width: 0 !important; width: auto !important; }
-  .st-key-mobile_nav button {
-    border-radius: 999px !important;
-    min-height: 38px !important;
-    font-size: 11px !important;
-    padding: 4px 2px !important;
-    border-color: transparent !important;
-    background: transparent !important;
-    color: var(--muted) !important;
-    white-space: nowrap !important;
-  }
-  .st-key-mobile_nav button p { font-size: 11px !important; margin: 0 !important; }
+  .st-key-auth_shell { padding: 20px 18px 22px !important; border-radius: 22px !important; }
+  .auth-eclipse { width: 96px !important; }
+  .auth-hero h1 { font-size: 24px !important; }
 }
 </style>
 """,
@@ -922,8 +937,8 @@ def _inject_ui_helpers(scroll_active: bool) -> None:
                 background: rgba(241, 234, 217, 0.16);
               }}
               @media (max-width: 768px) {{
-                #hollow-sidebar-open-btn {{ display: none !important; }}
-                #hollow-scroll-btn {{ right: 16px; bottom: 152px; width: 40px; height: 40px; }}
+                #hollow-sidebar-open-btn {{ left: 12px; top: 12px; width: 38px; height: 38px; }}
+                #hollow-scroll-btn {{ right: 16px; bottom: 86px; width: 40px; height: 40px; }}
               }}
             `;
 
@@ -934,7 +949,7 @@ def _inject_ui_helpers(scroll_active: bool) -> None:
               sbBtn.type = 'button';
               sbBtn.title = 'Open menu';
               sbBtn.setAttribute('aria-label', 'Open sidebar');
-              sbBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg>';
+              sbBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>';
               pDoc.body.appendChild(sbBtn);
             }}
 
@@ -951,10 +966,9 @@ def _inject_ui_helpers(scroll_active: bool) -> None:
 
             function updateSidebarToggle() {{
               const sb = pDoc.querySelector('[data-testid="stSidebar"]');
-              const isDesktop = pWin.innerWidth > 768;
               const isAuthPage = !!pDoc.querySelector('.auth-hero');
               const isCollapsed = !sb || sb.getAttribute('aria-expanded') === 'false' || sb.getBoundingClientRect().width < 30;
-              if (isDesktop && !isAuthPage && isCollapsed) sbBtn.classList.add('visible');
+              if (!isAuthPage && isCollapsed) sbBtn.classList.add('visible');
               else sbBtn.classList.remove('visible');
             }}
 
@@ -1288,7 +1302,7 @@ with st.sidebar:
 
 
 # ==============================================================================
-# TOP BAR & MOBILE BOTTOM NAVIGATION
+# TOP BAR (SIDEBAR DRAWER HANDLES NAVIGATION ON BOTH PC & MOBILE)
 # ==============================================================================
 st.markdown('<div class="online"><i></i>Online</div>', unsafe_allow_html=True)
 with st.container(key="top_bar"):
@@ -1297,14 +1311,6 @@ with st.container(key="top_bar"):
     if state.page == "chat" and state.messages:
         if right_btn.button("New chat", icon=":material/add:", key="top_new_chat", use_container_width=True):
             _start_new_chat()
-            st.rerun()
-
-with st.container(key="mobile_nav"):
-    mcols = st.columns(len(NAV_ITEMS))
-    for col, (key_name, _icon, label) in zip(mcols, NAV_ITEMS):
-        short_label = "Admin" if key_name == "admin" else label
-        if col.button(short_label, key=f"mob_{key_name}", use_container_width=True):
-            state.page = key_name
             st.rerun()
 
 
@@ -1374,7 +1380,7 @@ def render_chat_page() -> None:
                 padding-left: 14px !important;
                 padding-right: 14px !important;
               }
-              .block-container { padding-bottom: 185px !important; }
+              .block-container { padding-bottom: 108px !important; }
             }
             </style>""",
             unsafe_allow_html=True,
