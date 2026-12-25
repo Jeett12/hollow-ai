@@ -104,6 +104,9 @@ st.markdown(
 }
 
 /* Eclipse ambient dark canvas */
+html, body, .stApp {
+  overflow-x: hidden !important;
+}
 .stApp {
   background:
     radial-gradient(640px circle at 14% 12%, rgba(241, 234, 217, 0.06), transparent 65%),
@@ -150,9 +153,11 @@ footer,
   position: fixed !important;
   top: 16px !important;
   left: 16px !important;
-  z-index: 1180 !important;
-  width: 38px !important;
-  height: 38px !important;
+  z-index: 1280 !important;
+  width: 40px !important;
+  height: 40px !important;
+  border-color: rgba(241, 234, 217, 0.36) !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5) !important;
 }
 [data-testid="stSidebarCollapseButton"]:hover,
 [data-testid="stExpandSidebarButton"]:hover {
@@ -694,24 +699,36 @@ footer,
   .brand { font-size: 13.5px !important; letter-spacing: .16em !important; gap: 8px !important; }
   .logo { width: 22px !important; height: 20px !important; }
 
-  /* Compact hero so orb, title, input & starters fit nicely on phone */
-  .hero { grid-template-columns: 1fr; padding: 2px 0 12px; gap: 12px; text-align: center; }
-  .eclipse { order: -1; width: 138px; }
-  .hero h1 { font-size: 25px; line-height: 1.16; }
-  .hero-sub { font-size: 10.5px; letter-spacing: .12em; margin-top: 8px; }
+  /* Compact hero so orb, title, input & starters fit cleanly on one phone screen */
+  .hero { grid-template-columns: 1fr; padding: 2px 0 10px; gap: 10px; text-align: center; }
+  .eclipse { order: -1; width: 122px; }
+  .hero h1 { font-size: 24px; line-height: 1.15; }
+  .hero-sub { font-size: 10px; letter-spacing: .12em; margin-top: 6px; }
 
-  .st-key-hero_input { margin: 8px 0 14px !important; }
-  .st-key-hero_input [data-testid="stChatInput"] textarea { min-height: 44px !important; max-height: 120px !important; }
-  [data-testid="stChatInput"] > div { padding: 4px 6px !important; border-radius: 26px !important; }
-  [data-testid="stChatInput"] textarea { font-size: 15px !important; }
+  .st-key-hero_input { margin: 6px 0 12px !important; }
+  [data-testid="stChatInput"] > div {
+    align-items: center !important;
+    padding: 4px 8px !important;
+    border-radius: 26px !important;
+    min-height: 48px !important;
+  }
+  .st-key-hero_input [data-testid="stChatInput"] textarea,
+  [data-testid="stChatInput"] textarea {
+    min-height: 38px !important;
+    max-height: 110px !important;
+    font-size: 15px !important;
+    padding-top: 8px !important;
+    padding-bottom: 8px !important;
+    line-height: 1.35 !important;
+  }
 
   [class*="st-key-starter"] button {
-    min-height: 48px !important;
-    padding: 10px 18px !important;
-    margin-bottom: 6px !important;
+    min-height: 44px !important;
+    padding: 8px 16px !important;
+    margin-bottom: 5px !important;
     width: 100% !important;
   }
-  [class*="st-key-starter"] button p { font-size: 13.5px !important; }
+  [class*="st-key-starter"] button p { font-size: 13px !important; }
 
   [class*="st-key-welcome_recent_"] button { min-height: 42px !important; padding: 6px 14px !important; }
   [class*="st-key-welcome_recent_"] button p { font-size: 12px !important; }
