@@ -1,6 +1,7 @@
 from datetime import date
 import html
 import io
+import json
 import logging
 import os
 from pathlib import Path
@@ -760,6 +761,154 @@ state.setdefault("current_chat_id", None)
 state.setdefault("messages", [])
 state.setdefault("active_pdf", None)
 state.setdefault("analysis_result", None)
+state.setdefault("guest_chats", [])
+state.setdefault("guest_chat_seq", 1)
+state.setdefault("guest_progress", {})
+state.setdefault("guest_photos", {})
+state.setdefault("guest_settings", {"language_pref": "Auto", "skin_type": "Not set", "face_shape": "Not set"})
+state.setdefault("show_admin_login", False)
+
+
+# ---------- STORAGE ADAPTERS (SQLITE FOR ADMIN; IN-SESSION FOR GUEST VISITORS) ----------
+def _is_logged_in() -> bool:
+    return bool(state.user)
+
+
+def _chat_list(limit: int = 15) -> list[dict]:
+    if _is_logged_in():
+        return list_user_chats(state.user["id"], limit=limit)
+    rows = []
+    for c in reversed(state.guest_chats):
+        rows.append({"id": c["id"], "title": c["title"], "msg_count": len(c["messages"])})
+    return rows[:limit]
+
+
+def _chat_create(title: str = "New chat") -> int:
+    if _is_logged_in():
+        return create_chat(state.user["id"], title)
+    cid = int(state.guest_chat_seq)
+    state.guest_chat_seq = cid + 1
+    state.guest_chats.append({"id": cid, "title": title, "messages": []})
+    return cid
+
+
+def _chat_get_messages(chat_id: int) -> list[dict]:
+    if _is_logged_in():
+        return get_chat_messages(state.user["id"], chat_id)
+    for c in state.guest_chats:
+        if c["id"] == chat_id:
+            return list(c["messages"])
+    return []
+
+
+def _chat_append_message(chat_id: int, msg: dict) -> None:
+    if _is_logged_in():
+        append_message(chat_id, msg)
+        return
+    for i, c in enumerate(state.guest_chats):
+        if c["id"] == chat_id:
+            c["messages"].append(dict(msg))
+            # Move updated chat to end so newest appears first
+            state.guest_chats.append(state.guest_chats.pop(i))
+            return
+
+
+def _chat_update_title(chat_id: int, title: str) -> None:
+    if _is_logged_in():
+        update_chat_title(chat_id, title)
+        return
+    clean = " ".join((title or "New chat").split())[:42]
+    for c in state.guest_chats:
+        if c["id"] == chat_id:
+            c["title"] = clean or "New chat"
+            return
+
+
+def _chat_delete(chat_id: int) -> None:
+    if _is_logged_in():
+        delete_chat(state.user["id"], chat_id)
+        return
+    state.guest_chats = [c for c in state.guest_chats if c["id"] != chat_id]
+
+
+def _chat_export_json() -> str:
+    if _is_logged_in():
+        return export_user_chats_json(state.user["id"])
+    payload = [
+        {
+            "title": c["title"],
+            "messages": [
+                {"role": m["role"], "content": m["content"]}
+                for m in c["messages"]
+            ],
+        }
+        for c in reversed(state.guest_chats)
+    ]
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def _progress_get_entries() -> list[dict]:
+    if _is_logged_in():
+        return list_progress_entries(state.user["id"], limit=180)
+    return [state.guest_progress[d] for d in sorted(state.guest_progress)]
+
+
+def _progress_save_entry(
+    day_str: str,
+    raw_bytes: bytes,
+    debloat: int,
+    skin: int,
+    grooming: int,
+    ai_summary: str,
+    ai_tip: str,
+    rated_by: str = "AI",
+) -> None:
+    if _is_logged_in():
+        _save_progress_photo(state.user["id"], day_str, raw_bytes)
+        upsert_progress_entry(
+            user_id=state.user["id"],
+            entry_date=day_str,
+            debloat=debloat,
+            skin=skin,
+            grooming=grooming,
+            ai_summary=ai_summary,
+            ai_tip=ai_tip,
+            rated_by=rated_by,
+            has_photo=True,
+        )
+        return
+    # Resize guest photo cleanly in memory for session display
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(raw_bytes))).convert("RGB")
+    img.thumbnail((1080, 1080))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=85)
+    state.guest_photos[day_str] = buf.getvalue()
+    state.guest_progress[day_str] = {
+        "entry_date": day_str,
+        "debloat": int(debloat),
+        "skin": int(skin),
+        "grooming": int(grooming),
+        "ai_summary": ai_summary,
+        "ai_tip": ai_tip,
+        "rated_by": rated_by,
+        "has_photo": 1,
+    }
+
+
+def _progress_delete_entry(day_str: str) -> None:
+    if _is_logged_in():
+        delete_progress_entry(state.user["id"], day_str)
+        (_progress_dir(state.user["id"]) / f"{day_str}.jpg").unlink(missing_ok=True)
+        return
+    state.guest_progress.pop(day_str, None)
+    state.guest_photos.pop(day_str, None)
+
+
+def _progress_get_photo(day_str: str):
+    if _is_logged_in():
+        photo_path = _progress_dir(state.user["id"]) / f"{day_str}.jpg"
+        return str(photo_path) if photo_path.exists() else None
+    return state.guest_photos.get(day_str)
 
 STARTERS = [
     (":material/auto_awesome:", "Analyze my face", "Analyze my face. Tell me what photo to upload and what you will check."),
@@ -872,9 +1021,9 @@ def _should_auto_name_chat(current_title: str, messages: list[dict]) -> bool:
     return (len(substantive) >= 2) or (len(user_msgs) >= 3 and len(substantive) >= 1)
 
 
-def _ensure_chat(user_id: int) -> int:
+def _ensure_chat() -> int:
     if state.current_chat_id is None:
-        cid = create_chat(user_id, "New chat")
+        cid = _chat_create("New chat")
         state.current_chat_id = cid
         return cid
     return state.current_chat_id
@@ -1123,9 +1272,9 @@ def _list_kb_pdfs() -> list[dict]:
 
 
 # ==============================================================================
-# AUTHENTICATION SCREEN (USER LOGIN / SIGN UP / SEPARATE ADMIN LOGIN)
+# ADMIN PORTAL LOGIN (HIDDEN FROM PUBLIC VISITORS — ONLY VIA ?portal=admin OR BUTTON)
 # ==============================================================================
-def render_auth_page() -> None:
+def render_admin_auth_page() -> None:
     _inject_ui_helpers(scroll_active=False)
     st.markdown(
         "<style>[data-testid='stSidebar'], [data-testid='stExpandSidebarButton']{display:none !important;}</style>",
@@ -1133,110 +1282,81 @@ def render_auth_page() -> None:
     )
     st.markdown(
         f'<div class="auth-hero"><div class="eclipse auth-eclipse">{LOGO}</div>'
-        "<h1>HOLLOW AI</h1><p>Look Better. Think Higher. Ascend.</p></div>",
+        "<h1>HOLLOW AI</h1><p>Admin Portal</p></div>",
         unsafe_allow_html=True,
     )
 
     with st.container(key="auth_shell"):
-        tab_login, tab_signup, tab_admin = st.tabs(["Login", "Sign Up", "Admin Login"])
-
-        with tab_login:
-            with st.form("user_login_form", clear_on_submit=False):
-                ident = st.text_input("Username or Email", placeholder="e.g. jeet01 or jeet@email.com")
-                pw = st.text_input("Password", type="password", placeholder="Enter your password")
-                submitted = st.form_submit_button("Sign In", type="primary", use_container_width=True)
-            if submitted:
-                ok, msg, user = authenticate_user(ident, pw, required_role="user")
-                if ok and user:
-                    _login_into_session(user)
+        if not has_admin():
+            st.info("No admin account exists yet. Create your private Admin ID & password below.")
+            with st.form("admin_setup_form", clear_on_submit=False):
+                a_name = st.text_input("Admin Display Name", value="Admin")
+                a_user = st.text_input("Admin Username (ID)", placeholder="e.g. jackk (3-24 chars)")
+                a_email = st.text_input("Admin Email (optional)", placeholder="admin@yourdomain.com")
+                a_pw = st.text_input("Admin Password", type="password", placeholder="Strong password (min 6 chars)")
+                a_pw2 = st.text_input("Confirm Admin Password", type="password", placeholder="Re-enter password")
+                setup_btn = st.form_submit_button("Create Admin Account", type="primary", use_container_width=True)
+            if setup_btn:
+                if a_pw != a_pw2:
+                    st.error("Passwords do not match.")
+                else:
+                    ok, msg, adm = create_admin_account(
+                        username=a_user,
+                        password=a_pw,
+                        display_name=a_name,
+                        email=a_email,
+                    )
+                    if ok and adm:
+                        state.show_admin_login = False
+                        _login_into_session(adm)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+        else:
+            st.caption("Restricted portal — administrator credentials required.")
+            with st.form("admin_login_form", clear_on_submit=False):
+                ad_ident = st.text_input("Admin ID or Email", placeholder="Admin username")
+                ad_pw = st.text_input("Admin Password", type="password", placeholder="Admin password")
+                ad_btn = st.form_submit_button("Enter Admin Portal", type="primary", use_container_width=True)
+            if ad_btn:
+                ok, msg, adm = authenticate_user(ad_ident, ad_pw, required_role="admin")
+                if ok and adm:
+                    state.show_admin_login = False
+                    _login_into_session(adm)
                     st.rerun()
                 else:
                     st.error(msg)
 
-        with tab_signup:
-            with st.form("user_signup_form", clear_on_submit=False):
-                s_name = st.text_input("Full Name", placeholder="Your display name")
-                s_user = st.text_input("Username (ID)", placeholder="e.g. jeet_01 (3-24 chars)")
-                s_email = st.text_input("Email", placeholder="you@example.com")
-                s_pw = st.text_input("Password", type="password", placeholder="Minimum 6 characters")
-                s_pw2 = st.text_input("Confirm Password", type="password", placeholder="Re-enter password")
-                signup_btn = st.form_submit_button("Create Account", type="primary", use_container_width=True)
-            if signup_btn:
-                if s_pw != s_pw2:
-                    st.error("Passwords do not match.")
-                else:
-                    ok, msg, user = create_user(
-                        username=s_user,
-                        email=s_email,
-                        display_name=s_name,
-                        password=s_pw,
-                        role="user",
-                        plan="Free Plan",
-                    )
-                    if ok and user:
-                        _login_into_session(user)
-                        st.success("Account created! Signing you in...")
-                        st.rerun()
-                    else:
-                        st.error(msg)
-
-        with tab_admin:
-            if not has_admin():
-                st.info("No admin account exists yet. Create your private Admin ID & password below.")
-                with st.form("admin_setup_form", clear_on_submit=False):
-                    a_name = st.text_input("Admin Display Name", value="Admin")
-                    a_user = st.text_input("Admin Username (ID)", placeholder="e.g. owner_admin")
-                    a_email = st.text_input("Admin Email (optional)", placeholder="admin@yourdomain.com")
-                    a_pw = st.text_input("Admin Password", type="password", placeholder="Strong password (min 6 chars)")
-                    a_pw2 = st.text_input("Confirm Admin Password", type="password", placeholder="Re-enter password")
-                    setup_btn = st.form_submit_button("Create Admin Account", type="primary", use_container_width=True)
-                if setup_btn:
-                    if a_pw != a_pw2:
-                        st.error("Passwords do not match.")
-                    else:
-                        ok, msg, user = create_admin_account(
-                            username=a_user,
-                            password=a_pw,
-                            display_name=a_name,
-                            email=a_email,
-                        )
-                        if ok and user:
-                            _login_into_session(user)
-                            st.rerun()
-                        else:
-                            st.error(msg)
-            else:
-                st.caption("Restricted portal — administrator credentials required.")
-                with st.form("admin_login_form", clear_on_submit=False):
-                    ad_ident = st.text_input("Admin ID or Email", placeholder="Admin username")
-                    ad_pw = st.text_input("Admin Password", type="password", placeholder="Admin password")
-                    ad_btn = st.form_submit_button("Enter Admin Portal", type="primary", use_container_width=True)
-                if ad_btn:
-                    ok, msg, user = authenticate_user(ad_ident, ad_pw, required_role="admin")
-                    if ok and user:
-                        _login_into_session(user)
-                        st.rerun()
-                    else:
-                        st.error(msg)
+        if st.button("Back to Hollow AI", icon=":material/arrow_back:", key="back_to_guest", use_container_width=True):
+            state.show_admin_login = False
+            if "portal" in st.query_params:
+                del st.query_params["portal"]
+            st.rerun()
 
     st.stop()
 
 
 # ==============================================================================
-# AUTH GUARD
+# PUBLIC GUEST ACCESS (NO LOGIN WALL) + OPTIONAL ADMIN PORTAL (?portal=admin)
 # ==============================================================================
-if not state.user:
-    render_auth_page()
+portal_param = str(st.query_params.get("portal", "")).lower()
+if portal_param == "admin" and not state.user:
+    state.show_admin_login = True
 
-fresh_user = get_user_by_id(state.user["id"])
-if not fresh_user or not fresh_user["is_active"]:
-    _logout()
-    st.warning("Your session ended or this account was deactivated.")
-    render_auth_page()
-state.user = fresh_user
+if state.show_admin_login and not state.user:
+    render_admin_auth_page()
+
+if state.user:
+    fresh_user = get_user_by_id(state.user["id"])
+    if not fresh_user or not fresh_user["is_active"]:
+        _logout()
+        st.warning("Your admin session ended.")
+    else:
+        state.user = fresh_user
+
 user = state.user
-is_admin = user["role"] == "admin"
-user_settings = get_user_settings(user["id"])
+is_admin = bool(user and user["role"] == "admin")
+user_settings = get_user_settings(user["id"]) if is_admin else state.guest_settings
 
 if state.page == "admin" and not is_admin:
     state.page = "chat"
@@ -1268,7 +1388,7 @@ with st.sidebar:
         _start_new_chat()
         st.rerun()
 
-    user_chats = list_user_chats(user["id"], limit=15)
+    user_chats = _chat_list(limit=15)
     recent_top = user_chats[:3]
     older_chats = user_chats[3:]
 
@@ -1282,12 +1402,12 @@ with st.sidebar:
             help=f"{chat_row['title']} ({chat_row['msg_count']} messages)",
         ):
             state.current_chat_id = chat_row["id"]
-            state.messages = get_chat_messages(user["id"], chat_row["id"])
+            state.messages = _chat_get_messages(chat_row["id"])
             state.active_pdf = None
             state.page = "chat"
             st.rerun()
         if c_del.button("", icon=":material/delete:", key=f"{key_prefix}_del_{chat_row['id']}", help="Delete chat"):
-            delete_chat(user["id"], chat_row["id"])
+            _chat_delete(chat_row["id"])
             if state.current_chat_id == chat_row["id"]:
                 state.current_chat_id = None
                 state.messages = []
@@ -1306,16 +1426,21 @@ with st.sidebar:
                 for c in older_chats:
                     _render_sidebar_chat_row(c, "older")
 
-    badge = "ADMIN" if is_admin else html.escape(user["plan"])
-    st.markdown(
-        f'<div class="user-card">{html.escape(user["display_name"])}'
-        f'<span class="role-pill">{badge}</span>'
-        f'<div class="meta">@{html.escape(user["username"])}</div></div>',
-        unsafe_allow_html=True,
-    )
-    if st.button("Logout", icon=":material/logout:", key="sb_logout", use_container_width=True):
-        _logout()
-        st.rerun()
+    if is_admin:
+        st.markdown(
+            f'<div class="user-card">{html.escape(user["display_name"])}'
+            f'<span class="role-pill">ADMIN</span>'
+            f'<div class="meta">@{html.escape(user["username"])}</div></div>',
+            unsafe_allow_html=True,
+        )
+        if st.button("Logout", icon=":material/logout:", key="sb_logout", use_container_width=True):
+            _logout()
+            st.rerun()
+    else:
+        st.markdown('<div class="user-card">Guest Mode<span class="role-pill">FREE</span></div>', unsafe_allow_html=True)
+        if st.button("Admin", icon=":material/lock:", key="sb_admin_login", use_container_width=True):
+            state.show_admin_login = True
+            st.rerun()
 
 
 # ==============================================================================
@@ -1359,7 +1484,7 @@ def render_chat_page() -> None:
                 if col.button(label, icon=icon, key=f"starter_{i}", use_container_width=True):
                     prompt = full_prompt
 
-            recent_preview = list_user_chats(user["id"], limit=3)
+            recent_preview = _chat_list(limit=3)
             if recent_preview:
                 st.markdown('<div class="recent-strip-label">Continue Recent Chats</div>', unsafe_allow_html=True)
                 rcols = st.columns(len(recent_preview))
@@ -1373,7 +1498,7 @@ def render_chat_page() -> None:
                         use_container_width=True,
                     ):
                         state.current_chat_id = chat_row["id"]
-                        state.messages = get_chat_messages(user["id"], chat_row["id"])
+                        state.messages = _chat_get_messages(chat_row["id"])
                         state.active_pdf = None
                         st.rerun()
     else:
@@ -1444,7 +1569,7 @@ def render_chat_page() -> None:
     if prompt:
         welcome.empty()
         chat_pdf_name = new_pdf["name"] if (is_admin and new_pdf) else None
-        chat_id = _ensure_chat(user["id"])
+        chat_id = _ensure_chat()
         history = [m for m in state.messages if not m.get("error")]
 
         user_msg = {"role": "user", "content": prompt}
@@ -1455,7 +1580,7 @@ def render_chat_page() -> None:
             user_msg.update(pdf_name=new_pdf["name"], pdf_pages=new_pdf["pages"])
 
         state.messages.append(user_msg)
-        append_message(chat_id, user_msg)
+        _chat_append_message(chat_id, user_msg)
         show(user_msg)
 
         pdf = (state.active_pdf or {}) if is_admin else {}
@@ -1487,10 +1612,10 @@ def render_chat_page() -> None:
                     "content": "Something went wrong getting a reply. Please send your message again.",
                 }
         state.messages.append(bot)
-        append_message(chat_id, bot)
+        _chat_append_message(chat_id, bot)
 
         current_title = "New chat"
-        for c in list_user_chats(user["id"], limit=30):
+        for c in _chat_list(limit=30):
             if c["id"] == chat_id:
                 current_title = c["title"]
                 break
@@ -1503,7 +1628,7 @@ def render_chat_page() -> None:
                     if m.get("role") == "user" and not _is_greeting_only(m.get("content", ""))
                 ]
                 ai_title = _make_chat_title(substantive[0] if substantive else prompt, pdf_name=chat_pdf_name)
-            update_chat_title(chat_id, ai_title)
+            _chat_update_title(chat_id, ai_title)
 
         st.rerun()
 
@@ -1650,10 +1775,9 @@ def render_progress_page() -> None:
         unsafe_allow_html=True,
     )
 
-    entries = list_progress_entries(user["id"], limit=180)
+    entries = _progress_get_entries()
     log = {row["entry_date"]: row for row in entries}
     days = sorted(log)
-    user_dir = _progress_dir(user["id"])
 
     # ---------- MOON RINGS & LATEST AI VERDICT ----------
     if days:
@@ -1742,17 +1866,15 @@ def render_progress_page() -> None:
                 st.error(rating.get("error") or "AI could not rate this photo.")
             else:
                 try:
-                    _save_progress_photo(user["id"], day_str, raw_bytes)
-                    upsert_progress_entry(
-                        user_id=user["id"],
-                        entry_date=day_str,
+                    _progress_save_entry(
+                        day_str=day_str,
+                        raw_bytes=raw_bytes,
                         debloat=rating["debloat"],
                         skin=rating["skin"],
                         grooming=rating["grooming"],
                         ai_summary=rating["summary"],
                         ai_tip=rating["tip"],
                         rated_by="AI",
-                        has_photo=True,
                     )
                     st.success(
                         f"AI Rated {day_str}: Debloat {rating['debloat']}/10 · "
@@ -1769,17 +1891,15 @@ def render_progress_page() -> None:
             m_groom = st.slider("Grooming & framing", 1, 10, 6, key="prog_m_groom")
             if st.button("Save manual scores", disabled=photo is None, key="prog_m_save", use_container_width=True):
                 try:
-                    _save_progress_photo(user["id"], day_str, photo.getvalue())
-                    upsert_progress_entry(
-                        user_id=user["id"],
-                        entry_date=day_str,
+                    _progress_save_entry(
+                        day_str=day_str,
+                        raw_bytes=photo.getvalue(),
                         debloat=m_debloat,
                         skin=m_skin,
                         grooming=m_groom,
                         ai_summary="Manually logged check-in.",
                         ai_tip="Upload again with AI auto-rating anytime for instant feedback.",
                         rated_by="Manual",
-                        has_photo=True,
                     )
                     st.rerun()
                 except (OSError, Image.DecompressionBombError):
@@ -1797,9 +1917,9 @@ def render_progress_page() -> None:
             chosen = st.selectbox(label, days, index=default_idx, key=f"prog_cmp_{label.lower()}")
             row = log[chosen]
             picks.append(row)
-            photo_path = user_dir / f"{chosen}.jpg"
-            if photo_path.exists():
-                st.image(str(photo_path), use_container_width=True)
+            photo_obj = _progress_get_photo(chosen)
+            if photo_obj:
+                st.image(photo_obj, use_container_width=True)
             note_txt = row.get("ai_summary") or "No AI note for this entry."
             st.markdown(
                 f'<div class="cmp-note">'
@@ -1834,8 +1954,7 @@ def render_progress_page() -> None:
         del_col, btn_col = st.columns([3, 1.4], vertical_alignment="bottom")
         del_day = del_col.selectbox("Select entry to delete", list(reversed(days)), key="prog_del_pick")
         if btn_col.button("Delete entry", icon=":material/delete:", key="prog_del_btn", use_container_width=True):
-            delete_progress_entry(user["id"], del_day)
-            (user_dir / f"{del_day}.jpg").unlink(missing_ok=True)
+            _progress_delete_entry(del_day)
             st.rerun()
 
 
@@ -1872,27 +1991,16 @@ def render_analysis_page() -> None:
 def render_settings_page() -> None:
     st.markdown(
         '<div class="page-head"><h2>Settings</h2>'
-        "<p>Manage your account profile, AI preferences, password, and chat export.</p></div>",
+        "<p>Customize your reply language, skin type, face shape, and export your chats.</p></div>",
         unsafe_allow_html=True,
     )
 
-    tab_profile, tab_prefs, tab_sec = st.tabs(["Profile", "AI Preferences", "Security & Data"])
+    tab_names = ["AI Preferences", "Data & Export"]
+    if is_admin:
+        tab_names = ["Profile", "AI Preferences", "Security & Data"]
+    tabs = st.tabs(tab_names)
 
-    with tab_profile:
-        with st.form("profile_form"):
-            p_name = st.text_input("Display Name", value=user["display_name"])
-            p_email = st.text_input("Email", value=user["email"])
-            st.caption(f"Username (ID): @{user['username']}  ·  Plan: {user['plan']}  ·  Role: {user['role'].title()}")
-            save_prof = st.form_submit_button("Update Profile", type="primary")
-        if save_prof:
-            ok, msg = update_user_profile(user["id"], p_name, p_email)
-            if ok:
-                st.success(msg)
-                st.rerun()
-            else:
-                st.error(msg)
-
-    with tab_prefs:
+    def _render_prefs():
         lang_opts = ["Auto", "English", "Hinglish"]
         skin_opts = ["Not set", "Oily", "Dry", "Combination", "Normal", "Sensitive"]
         shape_opts = ["Not set", "Oval", "Round", "Square", "Diamond", "Heart", "Oblong"]
@@ -1914,34 +2022,62 @@ def render_settings_page() -> None:
             )
             save_p = st.form_submit_button("Save Preferences", type="primary")
         if save_p:
-            save_user_settings(user["id"], lang, skin, shape)
+            if is_admin:
+                save_user_settings(user["id"], lang, skin, shape)
+            else:
+                state.guest_settings = {"language_pref": lang, "skin_type": skin, "face_shape": shape}
             st.success("Preferences saved — Hollow AI will use them in your replies!")
             st.rerun()
 
-    with tab_sec:
-        with st.form("pw_change_form"):
-            cur_pw = st.text_input("Current Password", type="password")
-            new_pw = st.text_input("New Password", type="password", placeholder="Min 6 characters")
-            new_pw2 = st.text_input("Confirm New Password", type="password")
-            pw_btn = st.form_submit_button("Change Password", type="primary")
-        if pw_btn:
-            if new_pw != new_pw2:
-                st.error("New passwords do not match.")
-            else:
-                ok, msg = change_password(user["id"], cur_pw, new_pw)
+    if is_admin:
+        with tabs[0]:
+            with st.form("profile_form"):
+                p_name = st.text_input("Display Name", value=user["display_name"])
+                p_email = st.text_input("Email", value=user["email"])
+                st.caption(f"Username (ID): @{user['username']}  ·  Role: Admin")
+                save_prof = st.form_submit_button("Update Profile", type="primary")
+            if save_prof:
+                ok, msg = update_user_profile(user["id"], p_name, p_email)
                 if ok:
                     st.success(msg)
+                    st.rerun()
                 else:
                     st.error(msg)
-
-        st.markdown("### Export My Data")
-        st.download_button(
-            "Download Chat History (JSON)",
-            data=export_user_chats_json(user["id"]),
-            file_name=f"hollow_ai_chats_{user['username']}.json",
-            mime="application/json",
-            icon=":material/download:",
-        )
+        with tabs[1]:
+            _render_prefs()
+        with tabs[2]:
+            with st.form("pw_change_form"):
+                cur_pw = st.text_input("Current Password", type="password")
+                new_pw = st.text_input("New Password", type="password", placeholder="Min 6 characters")
+                new_pw2 = st.text_input("Confirm New Password", type="password")
+                pw_btn = st.form_submit_button("Change Password", type="primary")
+            if pw_btn:
+                if new_pw != new_pw2:
+                    st.error("New passwords do not match.")
+                else:
+                    ok, msg = change_password(user["id"], cur_pw, new_pw)
+                    st.success(msg) if ok else st.error(msg)
+            st.markdown("### Export Chat History")
+            st.download_button(
+                "Download Chat History (JSON)",
+                data=_chat_export_json(),
+                file_name=f"hollow_ai_chats_{user['username']}.json",
+                mime="application/json",
+                icon=":material/download:",
+            )
+    else:
+        with tabs[0]:
+            _render_prefs()
+        with tabs[1]:
+            st.markdown("### Export My Chats")
+            st.caption("Chats and progress photos are saved in your current browser session.")
+            st.download_button(
+                "Download Chat History (JSON)",
+                data=_chat_export_json(),
+                file_name="hollow_ai_chats.json",
+                mime="application/json",
+                icon=":material/download:",
+            )
 
 
 # ==============================================================================
