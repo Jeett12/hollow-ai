@@ -108,7 +108,8 @@ User Request: ${userInput || "Analyze this photo and give clear, practical groom
             ],
             { model: visionModel, temperature: 0.35, maxTokens: 950 }
           );
-        } catch {
+        } catch (err) {
+          console.error("[/api/chat vision] Groq failed:", err);
           reply = "";
         }
       }
@@ -120,7 +121,7 @@ User Request: ${userInput || "Analyze this photo and give clear, practical groom
 
       if (!reply) {
         return NextResponse.json(
-          { error: "Vision analysis is temporarily unavailable. Please try again in a moment." },
+          { error: "Vision analysis failed (check GROQ_API_KEY in Vercel if this persists)." },
           { status: 503 }
         );
       }
@@ -164,6 +165,13 @@ ${sourceRule}
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unexpected error";
+    console.error("[/api/chat] Error:", message);
+    if (message.includes("HTTP 401") || message.toLowerCase().includes("invalid api key")) {
+      return NextResponse.json(
+        { error: "Server GROQ_API_KEY appears invalid. Please update it in Vercel Settings and redeploy." },
+        { status: 502 }
+      );
+    }
     if (message.includes("429")) {
       return NextResponse.json(
         { error: "High traffic right now — wait a few seconds and send again." },

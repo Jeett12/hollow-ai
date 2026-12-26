@@ -90,6 +90,7 @@ Rules:
 }${prev}`;
 
     let raw = "";
+    let lastErr = "";
     const model = await discoverVisionModel(apiKey);
     if (model) {
       try {
@@ -105,7 +106,9 @@ Rules:
           ],
           { model, temperature: 0.25, maxTokens: 320 }
         );
-      } catch {
+      } catch (err) {
+        lastErr = err instanceof Error ? err.message : String(err);
+        console.error("[/api/progress] Groq vision failed:", lastErr);
         raw = "";
       }
     }
@@ -114,6 +117,18 @@ Rules:
       raw = (await callGeminiVisionFallback(prompt, imageDataUrl)) ?? "";
     }
     if (!raw) {
+      if (lastErr.includes("HTTP 401") || lastErr.toLowerCase().includes("invalid api key")) {
+        return NextResponse.json(
+          { ok: false, error: "Server GROQ_API_KEY appears invalid. Please update it in Vercel Settings and redeploy." },
+          { status: 502 }
+        );
+      }
+      if (lastErr.includes("429")) {
+        return NextResponse.json(
+          { ok: false, error: "High traffic right now — please wait a few seconds and retry." },
+          { status: 429 }
+        );
+      }
       return NextResponse.json({ ok: false, error: "Vision model is temporarily unavailable." }, { status: 503 });
     }
 

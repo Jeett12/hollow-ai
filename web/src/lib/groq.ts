@@ -1,7 +1,8 @@
 import type { VisualTopic } from "./types";
 
 const GROQ_BASE = "https://api.groq.com/openai/v1";
-const TEXT_MODEL = "openai/gpt-oss-20b";
+const TEXT_MODEL = "openai/gpt-oss-120b";
+const TEXT_FALLBACK_MODEL = "openai/gpt-oss-20b";
 const PREFERRED_VISION = [
   "qwen/qwen3.8-27b",
   "meta-llama/llama-4-scout-17b-16e-instruct",
@@ -14,7 +15,10 @@ let cachedVisionModel: string | null = null;
 let visionCheckedAt = 0;
 
 export function getGroqApiKey(): string | null {
-  return process.env.GROQ_API_KEY?.trim() || null;
+  const raw = process.env.GROQ_API_KEY ?? "";
+  // Strip accidental surrounding quotes or whitespace pasted from .env files
+  const cleaned = raw.trim().replace(/^["']+|["']+$/g, "").trim();
+  return cleaned || null;
 }
 
 export async function discoverVisionModel(apiKey: string): Promise<string | null> {
@@ -67,22 +71,30 @@ export async function callGroqChat(
     throw new Error("Server GROQ_API_KEY is not configured.");
   }
 
-  const res = await fetch(`${GROQ_BASE}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: opts?.model ?? TEXT_MODEL,
-      temperature: opts?.temperature ?? 0.25,
-      max_tokens: opts?.maxTokens ?? 1100,
-      messages,
-    }),
-  });
+  const model = opts?.model ?? TEXT_MODEL;
+  const send = async (useModel: string) =>
+    fetch(`${GROQ_BASE}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: useModel,
+        temperature: opts?.temperature ?? 0.25,
+        max_tokens: opts?.maxTokens ?? 1200,
+        messages,
+      }),
+    });
+
+  let res = await send(model);
+  if (!res.ok && !opts?.model && (res.status === 429 || res.status === 404)) {
+    res = await send(TEXT_FALLBACK_MODEL);
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
+    console.error(`[Groq] HTTP ${res.status} (${model}):`, errText.slice(0, 300));
     throw new Error(`Groq HTTP ${res.status}: ${errText.slice(0, 180)}`);
   }
 
